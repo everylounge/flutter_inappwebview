@@ -44,6 +44,9 @@ public class SwiftFlutterPlugin: NSObject, FlutterPlugin {
         
         self.registrar = registrar
         registrar.register(FlutterWebViewFactory(plugin: self) as FlutterPlatformViewFactory, withId: FlutterWebViewFactory.VIEW_TYPE_ID)
+
+        // Load optional extra trust anchors from the app bundle (no-op if none).
+        CustomTrustStore.shared.loadFromMainBundle()
         
         platformUtil = PlatformUtil(plugin: self)
         inAppBrowserManager = InAppBrowserManager(plugin: self)

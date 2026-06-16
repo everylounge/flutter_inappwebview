@@ -2081,6 +2081,18 @@ public class InAppWebView: WKWebView, UIScrollViewDelegate, WKUIDelegate,
                 }
             }
             
+            // Union trust against extra anchors from the app bundle; falls through
+            // to the existing path when none are configured.
+            if CustomTrustStore.shared.isConfigured {
+                let ok = CustomTrustStore.shared.evaluate(
+                    serverTrust: serverTrust,
+                    host: challenge.protectionSpace.host
+                )
+                completionHandler(ok ? .useCredential : .cancelAuthenticationChallenge,
+                                  ok ? URLCredential(trust: serverTrust) : nil)
+                return
+            }
+            
             let callback = WebViewChannelDelegate.ReceivedServerTrustAuthRequestCallback()
             callback.nonNullSuccess = { (response: ServerTrustAuthResponse) in
                 if let action = response.action {
