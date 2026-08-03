@@ -1247,22 +1247,11 @@ public class InAppWebView: WKWebView, UIScrollViewDelegate, WKUIDelegate,
         if #available(iOS 11.0, *), newSettingsMap["contentBlockers"] != nil {
             configuration.userContentController.removeAllContentRuleLists()
             let contentBlockers = newSettings.contentBlockers
-            if contentBlockers.count > 0 {
-                do {
-                    let jsonData = try JSONSerialization.data(withJSONObject: contentBlockers, options: [])
-                    let blockRules = String(data: jsonData, encoding: .utf8)
-                    WKContentRuleListStore.default().compileContentRuleList(
-                        forIdentifier: "ContentBlockingRules",
-                        encodedContentRuleList: blockRules) { (contentRuleList, error) in
-                            if let error = error {
-                                print(error.localizedDescription)
-                                return
-                            }
-                            self.configuration.userContentController.add(contentRuleList!)
-                    }
-                } catch {
-                    print(error.localizedDescription)
-                }
+            if !contentBlockers.isEmpty || CustomTrustStore.shared.isConfigured {
+                CustomTrustStore.shared.installContentRules(
+                    on: configuration.userContentController,
+                    dartBlockers: contentBlockers
+                ) {}
             }
         }
         
@@ -1802,6 +1791,17 @@ public class InAppWebView: WKWebView, UIScrollViewDelegate, WKUIDelegate,
     public func webView(_ webView: WKWebView,
                  decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        // When custom trust anchors are configured, block cleartext HTTP
+        // navigations at the native layer (ATS WebContent exception otherwise
+        // would allow them). Subresources are covered by WKContentRuleList.
+        if CustomTrustStore.shared.isConfigured,
+           let scheme = navigationAction.request.url?.scheme?.lowercased(),
+           scheme == "http" {
+            NSLog("[CustomTrust] block cleartext navigation: \(navigationAction.request.url?.absoluteString ?? "")")
+            decisionHandler(.cancel)
+            return
+        }
+
         var decisionHandlerCalled = false
         let callback = WebViewChannelDelegate.ShouldOverrideUrlLoadingCallback()
         callback.nonNullSuccess = { (response: WKNavigationActionPolicy) in
@@ -2083,14 +2083,21 @@ public class InAppWebView: WKWebView, UIScrollViewDelegate, WKUIDelegate,
             
             // Union trust against extra anchors from the app bundle; falls through
             // to the existing path when none are configured.
+            NSLog("[CustomTrust] challenge: host=\(challenge.protectionSpace.host), isConfigured=\(CustomTrustStore.shared.isConfigured)")
             if CustomTrustStore.shared.isConfigured {
-                let ok = CustomTrustStore.shared.evaluate(
-                    serverTrust: serverTrust,
-                    host: challenge.protectionSpace.host
-                )
-                completionHandler(ok ? .useCredential : .cancelAuthenticationChallenge,
-                                  ok ? URLCredential(trust: serverTrust) : nil)
+                let host = challenge.protectionSpace.host
+                // Same shape as the PROCEED path below (issue #1924 workaround):
+                // trust APIs talk to trustd over XPC — run off-main and complete
+                // the challenge asynchronously.
+                DispatchQueue.global(qos: .background).async {
+                    let ok = CustomTrustStore.shared.evaluate(serverTrust: serverTrust, host: host)
+                    NSLog("[CustomTrust] challenge: decision=\(ok ? "useCredential" : "cancel") for host=\(host)")
+                    completionHandler(ok ? .useCredential : .cancelAuthenticationChallenge,
+                                      ok ? URLCredential(trust: serverTrust) : nil)
+                }
                 return
+            } else {
+                NSLog("[CustomTrust] challenge: store NOT configured -> falling through to channel/default path (this cancels if Dart doesn't handle it)")
             }
             
             let callback = WebViewChannelDelegate.ReceivedServerTrustAuthRequestCallback()

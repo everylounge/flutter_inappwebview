@@ -112,28 +112,15 @@ public class FlutterWebViewController: NSObject, FlutterPlatformView, Disposable
         if windowId == nil {
             if #available(iOS 11.0, *) {
                 webView.configuration.userContentController.removeAllContentRuleLists()
-                if let contentBlockers = webView.settings?.contentBlockers, contentBlockers.count > 0 {
-                    do {
-                        let jsonData = try JSONSerialization.data(withJSONObject: contentBlockers, options: [])
-                        let blockRules = String(data: jsonData, encoding: .utf8)
-                        WKContentRuleListStore.default().compileContentRuleList(
-                            forIdentifier: "ContentBlockingRules",
-                            encodedContentRuleList: blockRules) { (contentRuleList, error) in
-
-                                if let error = error {
-                                    print(error.localizedDescription)
-                                    return
-                                }
-
-                                let configuration = webView.configuration
-                                configuration.userContentController.add(contentRuleList!)
-
-                                self.load(initialUrlRequest: initialUrlRequest, initialFile: initialFile, initialData: initialData)
-                        }
-                        return
-                    } catch {
-                        print(error.localizedDescription)
+                let dartBlockers = webView.settings?.contentBlockers ?? []
+                if !dartBlockers.isEmpty || CustomTrustStore.shared.isConfigured {
+                    CustomTrustStore.shared.installContentRules(
+                        on: webView.configuration.userContentController,
+                        dartBlockers: dartBlockers
+                    ) {
+                        self.load(initialUrlRequest: initialUrlRequest, initialFile: initialFile, initialData: initialData)
                     }
+                    return
                 }
             }
             load(initialUrlRequest: initialUrlRequest, initialFile: initialFile, initialData: initialData)

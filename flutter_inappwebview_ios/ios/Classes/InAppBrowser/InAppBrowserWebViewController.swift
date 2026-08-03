@@ -150,28 +150,16 @@ public class InAppBrowserWebViewController: UIViewController, InAppBrowserDelega
             webView?.runWindowBeforeCreatedCallbacks()
         } else {
             if #available(iOS 11.0, *) {
-                if let contentBlockers = webView?.settings?.contentBlockers, contentBlockers.count > 0 {
-                    do {
-                        let jsonData = try JSONSerialization.data(withJSONObject: contentBlockers, options: [])
-                        let blockRules = String(data: jsonData, encoding: .utf8)
-                        WKContentRuleListStore.default().compileContentRuleList(
-                            forIdentifier: "ContentBlockingRules",
-                            encodedContentRuleList: blockRules) { (contentRuleList, error) in
-
-                                if let error = error {
-                                    print(error.localizedDescription)
-                                    return
-                                }
-
-                                let configuration = self.webView!.configuration
-                                configuration.userContentController.add(contentRuleList!)
-
-                                self.initLoad()
-                        }
-                        return
-                    } catch {
-                        print(error.localizedDescription)
+                webView?.configuration.userContentController.removeAllContentRuleLists()
+                let dartBlockers = webView?.settings?.contentBlockers ?? []
+                if !dartBlockers.isEmpty || CustomTrustStore.shared.isConfigured {
+                    CustomTrustStore.shared.installContentRules(
+                        on: webView!.configuration.userContentController,
+                        dartBlockers: dartBlockers
+                    ) {
+                        self.initLoad()
                     }
+                    return
                 }
             }
             
